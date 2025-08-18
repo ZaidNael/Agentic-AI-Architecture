@@ -1,0 +1,87 @@
+name: 🔍 Code Formatting & Linting Check
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+jobs:
+  lint-and-format:
+    name: Lint & Format Check
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15
+        ports: [5432:5432]
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: ⬇️ Checkout code
+        uses: actions/checkout@v3
+
+### PHP 8.3 – Composer
+      - name: 🐘 Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, intl, pdo, pdo_mysql
+          coverage: none
+
+      - name: 📦 Install Composer Dependencies
+        run: |
+          cd web/public/assets
+          composer install --no-interaction --prefer-dist --no-progress
+
+
+      
+
+      - name: 🎨 Run Prettier
+        run: |
+          cd web
+          npx prettier . --check
+
+      ### Python – Black, Flake8
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: 3.11-slim
+
+      - name: 📦 Install Python Dependencies
+        run: |
+          pip install black flake8
+
+      - name: 🧹 Run Black
+        run: |
+          black --check ai-services/chat-bot ai-services/hr-agent reporting/
+
+      - name: 🔍 Run Flake8
+        run: |
+          flake8 ai-services/chat-bot ai-services/hr-agent reporting/
+
+
+      ### YAML – yamllint
+      - name: 📄 YAML Lint
+        run: |
+          sudo apt install yamllint
+          yamllint .github/**/*.yml docker-compose.yml
+
+      ### Terraform – tflint (optional)
+      - name: 🌍 TFLint (Terraform)
+        uses: terraform-linters/setup-tflint@v3
+        with:
+          tflint_version: latest
+
+      - name: 🔍 Run TFLint
+        run: |
+          cd terraform || exit 0
+          tflint --recursive
+

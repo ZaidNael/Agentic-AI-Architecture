@@ -1,0 +1,156 @@
+name: Feature Branch CI/CD
+
+on:
+  push:
+    branches:
+      - feature/*
+
+jobs:
+  sync-to-dev:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@v3
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Copy changes to dev branch
+        run: |
+          git fetch origin
+          git checkout dev
+          git merge --no-ff ${{ github.ref_name }} -m "Merge feature branch ${{ github.ref_name }} into dev"
+          git push origin dev
+
+  dev-build-and-test:
+    needs: sync-to-dev
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dev branch
+        uses: actions/checkout@v3
+        with:
+          ref: dev
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and run all services with Docker Compose
+        run: |
+          docker compose up --build -d
+
+      - name: Check running containers
+        run: |
+          docker compose ps
+          EXITED_CONTAINERS=$(docker compose ps --services --filter "status=exited")
+          if [ -n "$EXITED_CONTAINERS" ]; then
+            echo "❌ Some containers exited: $EXITED_CONTAINERS"
+            docker compose logs
+            exit 1
+          fi
+          echo "✅ All containers are running."
+
+      - name: Tear down containers
+        if: always()
+        run: |
+          docker compose down
+
+  sync-to-testing:
+    needs: dev-build-and-test
+    if: ${{ success() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dev branch
+        uses: actions/checkout@v3
+        with:
+          ref: dev
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Copy changes to testing branch
+        run: |
+          git fetch origin
+          git checkout testing
+          git add web/ ai-services/ .github/ database/
+          git merge --no-ff dev -m "Merge dev into testing after feature branch tests"
+          git push origin testing
+
+  testing-build-and-test:
+    needs: sync-to-testing
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout testing branch
+        uses: actions/checkout@v3
+        with:
+          ref: testing
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and run all services with Docker Compose
+        run: |
+          docker compose up --build -d
+
+      - name: Check running containers
+        run: |
+          docker compose ps
+          EXITED_CONTAINERS=$(docker compose ps --services --filter "status=exited")
+          if [ -n "$EXITED_CONTAINERS" ]; then
+            echo "❌ Some containers exited: $EXITED_CONTAINERS"
+            docker compose logs
+            exit 1
+          fi
+          echo "✅ All containers are running."
+
+      - name: Tear down containers
+        if: always()
+        run: |
+          docker compose down
+
+  sync-testing-to-dev:
+    needs: testing-build-and-test
+    if: ${{ success() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout testing branch
+        uses: actions/checkout@v3
+        with:
+          ref: testing
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Merge testing back to dev
+        run: |
+          git fetch origin
+          git checkout dev
+          git merge --no-ff testing -m "Merge testing back to dev after successful tests"
+          git push origin dev
+
+  notify-success:
+    needs: [sync-testing-to-dev]
+    if: ${{ success() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send success Slack notification
+        run: |
+          curl -X POST -H 'Content-type: application/json' \
+          --data '{"text":"✅ Feature branch workflow completed successfully. Changes merged through dev and testing branches."}' \
+        #${{secrets.SLACK_WEBHOOK}
+
+  notify-failure:
+    needs: [sync-to-dev, dev-build-and-test, sync-to-testing, testing-build-and-test, sync-testing-to-dev]
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send failure Slack notification
+        run: |
+          curl -X POST -H 'Content-type: application/json' \
+          --data '{"text":"❌ Feature branch workflow failed. No changes were merged to other branches."}' \
+        #${{secrets.SLACK_WEBHOOK}

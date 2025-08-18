@@ -1,0 +1,47 @@
+name: CI for dev
+
+on: 
+  push:
+    branches:
+      - dev
+    
+jobs:
+  sync-dev-to-testing:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout testing branch
+        uses: actions/checkout@v3
+        with:
+          ref: testing
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch dev branch
+        run: git fetch origin dev
+
+      - name: Checkout specific folders from dev
+        run: |
+          git checkout origin/dev -- web/ ai-services/ .github/ database/
+          git add web/ ai-services/ .github/ database/
+          git commit -m "Sync web/, ai-services/, .github/, database/ from dev" || echo "No changes to commit"
+          git push origin testing
+
+      - name: Send success Slack notification
+        if: success()
+        run: |
+          curl -X POST -H 'Content-type: application/json' \
+          --data '{"text":"✅ *Folders web/, ai-services/, .github/, database/ successfully synced* from `dev` to `testing`."}' \
+        #${{secrets.SLACK_WEBHOOK}
+
+      - name: Send failure Slack notification
+        if: failure()
+        run: |
+          curl -X POST -H 'Content-type: application/json' \
+          --data '{"text":"❌ *Failed to sync folders* from `dev` to `testing`. Check the logs in GitHub Actions."}' 
+        #${{secrets.SLACK_WEBHOOK}

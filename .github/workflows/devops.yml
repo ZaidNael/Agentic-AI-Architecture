@@ -1,0 +1,98 @@
+name: CI for DevOps
+
+on: 
+  push:
+    branches:
+      - devops
+    
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and run all services with Docker Compose
+        run: |
+          docker compose up --build -d
+
+      - name: Check running containers
+        run: |
+          docker compose ps
+          EXITED_CONTAINERS=$(docker compose ps --services --filter "status=exited")
+          if [ -n "$EXITED_CONTAINERS" ]; then
+            echo "❌ Some containers exited: $EXITED_CONTAINERS"
+            docker compose logs
+            exit 1
+          fi
+          echo "✅ All containers are running."
+
+      - name: Tear down containers
+        if: always()
+        run: |
+          docker compose down
+
+      - name: Send success Slack notification
+        if: success()
+        run: |
+          curl -X POST -H 'Content-type: application/json' \
+          --data '{"text":"✅ DevOps workflow completed successfully. All containers are running."}' \
+        #${{secrets.SLACK_WEBHOOK}
+
+      - name: Send failure Slack notification
+        if: failure()
+        run: |
+          curl -X POST -H 'Content-type: application/json' \
+          --data '{"text":"❌ DevOps workflow failed. There were issues with the Docker containers."}' \
+        #${{secrets.SLACK_WEBHOOK}
+
+  merge-and-notify:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    if: ${{ success() }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Sync updated files into dev branch
+        run: |
+          git fetch origin
+          git switch dev
+          FILES=$(find . -name 'dockerfile.*')
+          git checkout origin/devops -- .github/ certbot/ ollama/ nginx/ docker-compose.yml $FILES
+          git add .github/ certbot/ ollama/ nginx/ docker-compose.yml $FILES
+          git commit -m "Sync Dockerfile and workflows from devops branch to dev branch" || echo "No changes to commit"
+          git push origin dev
+        
+
+      - name: Sync updated files into testing branch
+        run: |
+          git fetch origin
+          git switch testing
+          FILES=$(find . -name 'dockerfile.*')
+          git checkout origin/devops -- .github/ certbot/ ollama/ nginx/ docker-compose.yml $FILES
+          git add .github/ certbot/ ollama/ nginx/ docker-compose.yml $FILES
+          git commit -m "Sync Dockerfile and workflows from devops branch to testing branch" || echo "No changes to commit"
+          git push origin testing
+
+      - name: Send success Slack notification
+        if: success()
+        run: |
+          curl -X POST -H 'Content-type: application/json' \
+          --data '{"text":"✅ DevOps workflow completed successfully. Dockerfile merged into `dev` branch and workflows updated in `testing` branch."}' \
+        #${{secrets.SLACK_WEBHOOK}
+
+      - name: Send failure Slack notification
+        if: failure()
+        run: |
+          curl -X POST -H 'Content-type: application/json' \
+          --data '{"text":"❌ DevOps workflow failed during merge steps. There were issues with syncing branches."}' \
+        #${{secrets.SLACK_WEBHOOK}
